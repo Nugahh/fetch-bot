@@ -24,4 +24,6 @@ export interface Offer {
   detailUrl?: string;
   /** Whether the offer is already reserved. */
   reserved?: boolean;
+  /** Last day to apply, formatted for display, e.g. "28/12/2026". */
+  deadline?: string;
 }

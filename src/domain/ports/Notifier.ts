@@ -1,5 +1,12 @@
 import type { Offer } from "../entities/Offer.js";
 
+/** New offers found on one source (one site). */
+export interface OfferGroup {
+  /** Label of the source, e.g. "AL'in". */
+  sourceName: string;
+  offers: Offer[];
+}
+
 /**
  * Driven port: how the user is notified about new offers.
  *
@@ -8,13 +15,11 @@ import type { Offer } from "../entities/Offer.js";
  */
 export interface Notifier {
   /**
-   * Notify the user about the given offers. Called only when `offers` is
-   * non-empty, so implementations never need to handle the "nothing new" case.
-   *
-   * @param offers      the new offers to report
-   * @param sourceName  label of the source the offers came from
+   * Notify the user about new offers, in a single message, one group per
+   * source. Called only when at least one group is given, and every group has
+   * at least one offer, so implementations never handle the "nothing new" case.
    */
-  notify(offers: Offer[], sourceName: string): Promise<void>;
+  notify(groups: OfferGroup[]): Promise<void>;
 
   /**
    * Tell the user the bot itself failed (site unreachable, bad credentials…),

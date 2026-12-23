@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 import type { Offer } from "../../domain/entities/Offer.js";
-import type { Notifier } from "../../domain/ports/Notifier.js";
+import type { Notifier, OfferGroup } from "../../domain/ports/Notifier.js";
 
 export interface SmtpConfig {
   host: string;
@@ -32,18 +32,24 @@ export class SmtpNotifier implements Notifier {
     });
   }
 
-  async notify(offers: Offer[], sourceName: string): Promise<void> {
+  async notify(groups: OfferGroup[]): Promise<void> {
+    const total = countOffers(groups);
+    // One site: just its name. Several: how many each, so the subject says where to look.
+    const where =
+      groups.length === 1
+        ? groups[0].sourceName
+        : groups.map((g) => `${g.sourceName} ${g.offers.length}`).join(", ");
     const subject =
-      offers.length === 1
-        ? `🏠 1 nouvelle offre de logement (${sourceName})`
-        : `🏠 ${offers.length} nouvelles offres de logement (${sourceName})`;
+      total === 1
+        ? `🏠 1 nouvelle offre de logement (${where})`
+        : `🏠 ${total} nouvelles offres de logement (${where})`;
 
     await this.transporter.sendMail({
       from: this.config.from,
       to: this.config.to,
       subject,
-      text: renderText(offers, sourceName),
-      html: renderHtml(offers, sourceName),
+      text: renderText(groups),
+      html: renderHtml(groups),
     });
   }
 
@@ -60,29 +66,42 @@ export class SmtpNotifier implements Notifier {
   }
 }
 
-function renderText(offers: Offer[], sourceName: string): string {
-  const lines = offers.map((o, i) => {
-    const parts = [
-      `${i + 1}. ${o.price}${o.priceExcludingCharges ? ` (${o.priceExcludingCharges})` : ""}`,
-      [o.surface, o.typology].filter(Boolean).join(" | "),
-      o.location,
-      o.reserved ? "⚠️ Réservé" : undefined,
-      o.detailUrl,
-    ].filter(Boolean);
-    return parts.join("\n   ");
-  });
-  return `${offers.length} nouvelle(s) offre(s) sur ${sourceName} :\n\n${lines.join("\n\n")}\n`;
+function countOffers(groups: OfferGroup[]): number {
+  return groups.reduce((n, g) => n + g.offers.length, 0);
 }
 
-function renderHtml(offers: Offer[], sourceName: string): string {
-  const cards = offers.map(renderCard).join("\n");
+export function renderText(groups: OfferGroup[]): string {
+  const sections = groups.map((g) => {
+    const lines = g.offers.map((o, i) => {
+      const parts = [
+        `${i + 1}. ${o.price}${o.priceExcludingCharges ? ` (${o.priceExcludingCharges})` : ""}`,
+        [o.surface, o.typology].filter(Boolean).join(" | "),
+        o.location,
+        o.deadline ? `Date limite : ${o.deadline}` : undefined,
+        o.reserved ? "⚠️ Réservé" : undefined,
+        o.detailUrl,
+      ].filter(Boolean);
+      return parts.join("\n   ");
+    });
+    return `── ${g.sourceName} (${g.offers.length}) ──\n\n${lines.join("\n\n")}`;
+  });
+  return `${countOffers(groups)} nouvelle(s) offre(s) :\n\n${sections.join("\n\n\n")}\n`;
+}
+
+export function renderHtml(groups: OfferGroup[]): string {
+  const total = countOffers(groups);
+  const sections = groups
+    .map(
+      (g) => `<h2 style="font-size:16px;color:#1a1a2e;margin:24px 0 12px;">${escapeHtml(g.sourceName)} <span style="font-size:13px;color:#6b7280;font-weight:400;">· ${g.offers.length} offre${g.offers.length > 1 ? "s" : ""}</span></h2>
+    ${g.offers.map(renderCard).join("\n")}`,
+    )
+    .join("\n");
   return `<!doctype html>
 <html lang="fr">
 <body style="margin:0;padding:0;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
   <div style="max-width:640px;margin:0 auto;padding:24px 16px;">
-    <h1 style="font-size:20px;color:#1a1a2e;margin:0 0 4px;">🏠 ${offers.length} nouvelle${offers.length > 1 ? "s" : ""} offre${offers.length > 1 ? "s" : ""}</h1>
-    <p style="font-size:13px;color:#6b7280;margin:0 0 20px;">Détectée${offers.length > 1 ? "s" : ""} sur ${escapeHtml(sourceName)}</p>
-    ${cards}
+    <h1 style="font-size:20px;color:#1a1a2e;margin:0;">🏠 ${total} nouvelle${total > 1 ? "s" : ""} offre${total > 1 ? "s" : ""}</h1>
+    ${sections}
     <p style="font-size:12px;color:#9ca3af;text-align:center;margin:24px 0 0;">Envoyé automatiquement par fetch-bot.</p>
   </div>
 </body>
@@ -114,6 +133,7 @@ function renderCard(o: Offer): string {
       <div style="font-size:20px;font-weight:700;color:#111827;">${escapeHtml(o.price)}${hc}${reserved}</div>
       ${meta ? `<div style="font-size:14px;color:#374151;margin-top:6px;">${meta}</div>` : ""}
       ${o.location ? `<div style="font-size:14px;color:#6b7280;margin-top:4px;">📍 ${escapeHtml(o.location)}</div>` : ""}
+      ${o.deadline ? `<div style="font-size:14px;color:#b45309;margin-top:4px;">⏰ Postuler avant le ${escapeHtml(o.deadline)}</div>` : ""}
       ${link}
     </div>
   </div>`;

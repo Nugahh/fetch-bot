@@ -43,6 +43,8 @@ const params = {
   AlinMinRent: env.ALIN_MIN_RENT?.trim() ?? "",
   AlinMaxRent: env.ALIN_MAX_RENT?.trim() ?? "",
   AlinKind: (env.ALIN_KIND ?? "").trim().toUpperCase(),
+  LocAnnoncesHouseholdSize: env.LOCANNONCES_HOUSEHOLD_SIZE?.trim() ?? "",
+  LocAnnoncesExcludedCategories: env.LOCANNONCES_EXCLUDED_CATEGORIES?.trim() ?? "",
   Schedule: env.SCHEDULE?.trim() || "rate(15 minutes)",
   AlertEmail: env.ALERT_EMAIL?.trim() || env.MAIL_TO.trim(), // failure alerts go to MAIL_TO by default
 };

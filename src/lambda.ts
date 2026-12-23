@@ -1,5 +1,6 @@
 import { loadConfig } from "./config.js";
 import { AlInOfferSource } from "./adapters/alin/AlInOfferSource.js";
+import { LocAnnoncesOfferSource } from "./adapters/locannonces/LocAnnoncesOfferSource.js";
 import { SmtpNotifier } from "./adapters/email/SmtpNotifier.js";
 import { S3SeenOffersStore } from "./adapters/storage/S3SeenOffersStore.js";
 import { S3FailureThrottle } from "./adapters/storage/S3FailureThrottle.js";
@@ -27,13 +28,22 @@ export const handler = async (): Promise<{
   if (!bucket) throw new Error("Missing required environment variable: STATE_BUCKET");
   const key = process.env.STATE_KEY ?? "seen-offers.json";
 
-  const source = new AlInOfferSource(config.alinCredentials, config.alinSearch);
+  // Each site has its own state object: offer IDs are only unique per site.
+  const watched = [
+    {
+      source: new AlInOfferSource(config.alinCredentials, config.alinSearch),
+      store: new S3SeenOffersStore(bucket, key),
+    },
+    {
+      source: new LocAnnoncesOfferSource(config.locAnnoncesSearch),
+      store: new S3SeenOffersStore(bucket, "seen-locannonces.json"),
+    },
+  ];
   const notifier = new SmtpNotifier(config.smtp);
-  const store = new S3SeenOffersStore(bucket, key);
   const throttle = new S3FailureThrottle(bucket, "last-failure.json");
 
   try {
-    const result = await new CheckOffersUseCase(source, notifier, store).execute();
+    const result = await new CheckOffersUseCase(watched, notifier).execute();
 
     // A good run closes the incident: the next failure is reported afresh.
     await throttle.reset().catch((err) => console.warn("Could not reset failure state:", err));

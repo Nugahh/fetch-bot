@@ -1,6 +1,6 @@
 # fetch-bot
 
-Un bot qui surveille les offres de logement sur **al-in.fr** (AL'in / Action Logement) et vous envoie un **email uniquement quand une nouvelle offre apparaît** (avec photo + infos). Conçu pour tourner **gratuitement sur GitHub Actions** (cron).
+Un bot qui surveille les offres de logement sur **al-in.fr** (AL'in / Action Logement) et **Loc'annonces** (Ville de Paris) et vous envoie **un seul email, uniquement quand une nouvelle offre apparaît** (avec photo + infos), séparé en une section par site. Conçu pour tourner **gratuitement sur GitHub Actions** (cron).
 
 L'architecture est **hexagonale (ports & adapters)** : la logique de récupération d'un site est isolée derrière un port, donc réutilisable pour d'autres sites sans toucher au cœur.
 
@@ -18,13 +18,20 @@ src/
 │   └── CheckOffersUseCase.ts    # orchestre : fetch → filtre nouveau → notifie → sauve
 ├── adapters/                    # implémentations concrètes des ports
 │   ├── alin/AlInOfferSource.ts  #   API al-in.fr (auth 2 étapes + offres)
+│   ├── locannonces/LocAnnoncesOfferSource.ts  # Loc'annonces (page publique, filtre sur le foyer)
 │   ├── email/SmtpNotifier.ts    #   email HTML via SMTP (Gmail)
 │   └── storage/FileSeenOffersStore.ts  # état dans un fichier JSON
 ├── config.ts                    # lecture/validation des variables d'env
 └── main.ts                      # composition root (branche tout ensemble)
 ```
 
-**Ajouter un autre site** = écrire une nouvelle classe qui implémente `OfferSource`, puis la brancher dans `main.ts`. Rien d'autre à changer.
+**Ajouter un autre site** = écrire une nouvelle classe qui implémente `OfferSource`, puis l'ajouter (avec son propre `SeenOffersStore`) à la liste `watched` de `main.ts` / `lambda.ts`. Le cas d'usage traite chaque site séparément : si l'un plante, l'autre est quand même vérifié et mailé, puis l'erreur remonte.
+
+## Loc'annonces (Ville de Paris)
+
+Pas de connexion : la liste des logements et chaque fiche sont publiques (la connexion FranceConnect ne sert qu'à personnaliser la liste et à postuler). Le bot lit donc la page publique, puis, si `LOCANNONCES_HOUSEHOLD_SIZE` est défini, la fiche de chaque logement pour y lire « Comportant entre X et Y personnes » et ne garder que ceux ouverts à ton foyer (et, avec `LOCANNONCES_EXCLUDED_CATEGORIES`, écarter les catégories de plafond de ressources auxquelles tu n'as pas accès, lues sur « plafond C (PLS) »). Si le site change de HTML, le bot échoue bruyamment (mail d'erreur) au lieu de se taire. Si une fiche est formulée autrement, le logement est gardé (mieux vaut un mail en trop qu'une offre ratée).
+
+La mémoire des annonces vue est séparée par site : `data/seen-offers.json` (AL'in) et `data/seen-locannonces.json` (Loc'annonces), ou deux objets dans le bucket S3 sur AWS.
 
 ## Comment ça marche (al-in.fr)
 
@@ -57,6 +64,8 @@ Voir [.env.example](.env.example). Les principales :
 | `ALIN_DEPARTMENTS` | départements (ex. `94`) |
 | `ALIN_MIN_RENT` / `ALIN_MAX_RENT` | bornes de loyer (charges comprises) |
 | `ALIN_KIND` | `APT` (appartement) ou `MIN` (maison) |
+| `LOCANNONCES_HOUSEHOLD_SIZE` | taille du foyer pour Loc'annonces (ex. `1`) — vide = tous les logements |
+| `LOCANNONCES_EXCLUDED_CATEGORIES` | catégories de plafond à ignorer sur Loc'annonces : `A` (PLAI), `B` (PLUS), `C` (PLS), `D` (PLI) — ex. `A` ; vide = aucune |
 | `SMTP_USER` / `SMTP_PASS` | Gmail + **mot de passe d'application** |
 | `MAIL_FROM` / `MAIL_TO` | expéditeur / destinataire |
 | `STATE_FILE` | fichier d'état (défaut `data/seen-offers.json`) |
@@ -68,10 +77,10 @@ Voir [.env.example](.env.example). Les principales :
 1. Poussez ce dépôt sur GitHub (privé de préférence).
 2. **Settings → Secrets and variables → Actions → Secrets**, ajoutez :
    `ALIN_LOGIN`, `ALIN_PASSWORD`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, `MAIL_TO`.
-3. Onglet **Variables** (non sensibles), optionnel : `ALIN_POSTAL_CODES`, `ALIN_DEPARTMENTS`, `ALIN_MIN_RENT`, `ALIN_MAX_RENT`, `ALIN_KIND`, `SMTP_HOST`, `SMTP_PORT`.
+3. Onglet **Variables** (non sensibles), optionnel : `ALIN_POSTAL_CODES`, `ALIN_DEPARTMENTS`, `ALIN_MIN_RENT`, `ALIN_MAX_RENT`, `ALIN_KIND`, `LOCANNONCES_HOUSEHOLD_SIZE`, `LOCANNONCES_EXCLUDED_CATEGORIES`, `SMTP_HOST`, `SMTP_PORT`.
 4. Le workflow [.github/workflows/check-offers.yml](.github/workflows/check-offers.yml) tourne **toutes les 15 min** et peut être lancé à la main (bouton *Run workflow*).
 
-L'état des offres déjà notifiées est **commité automatiquement** dans `data/seen-offers.json` entre les exécutions — c'est ce qui évite les doublons.
+L'état des offres déjà notifiées est **commité automatiquement** dans `data/seen-offers.json` et `data/seen-locannonces.json` entre les exécutions — c'est ce qui évite les doublons.
 
 ## Déploiement alternatif : AWS (EventBridge + Lambda + S3)
 
@@ -106,7 +115,7 @@ Pour changer la fréquence, ajoute `SCHEDULE=rate(30 minutes)` (ou `cron(0/15 * 
 
 Alternative sans script : `sam deploy --guided` (te demande chaque paramètre ; les mots de passe ne sont pas enregistrés dans `samconfig.toml`).
 
-Le bucket S3 et le rôle IAM (droit lecture/écriture sur ce seul bucket) sont créés automatiquement par le template. La mémoire anti-doublon vit dans l'objet `seen-offers.json` du bucket.
+Le bucket S3 et le rôle IAM (droit lecture/écriture sur ce seul bucket) sont créés automatiquement par le template. La mémoire anti-doublon vit dans les objets `seen-offers.json` (AL'in) et `seen-locannonces.json` (Loc'annonces) du bucket.
 
 > **Renforcer la sécurité (optionnel) :** ici les identifiants sont des variables d'env de la Lambda (visibles dans la console AWS). Pour du chiffrement géré, on peut les basculer vers **AWS Secrets Manager** et les lire au démarrage — un autre adapter de config, sans toucher au reste.
 

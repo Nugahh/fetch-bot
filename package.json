@@ -11,7 +11,8 @@
     "preview": "tsx src/tools/preview-offers.ts",
     "typecheck": "tsc --noEmit",
     "build:lambda": "node scripts/build-lambda.mjs",
-    "deploy": "npm run build:lambda && node scripts/deploy.mjs"
+    "deploy": "npm run build:lambda && node scripts/deploy.mjs",
+    "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.632.0",

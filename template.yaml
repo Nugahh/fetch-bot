@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  fetch-bot — al-in.fr housing offer watcher.
+  fetch-bot — al-in.fr + Loc'annonces housing offer watcher.
   EventBridge (schedule) -> Lambda (runs the bot) -> S3 (dedup state).
 
 Parameters:
@@ -53,6 +53,14 @@ Parameters:
     Default: ""
     AllowedValues: ["", APT, MIN]
     Description: APT (apartment) or MIN (house); empty = both
+  LocAnnoncesHouseholdSize:
+    Type: String
+    Default: ""
+    Description: Loc'annonces — keep only offers open to a household of this size (e.g. 1); empty = all
+  LocAnnoncesExcludedCategories:
+    Type: String
+    Default: ""
+    Description: Loc'annonces — comma-separated income-ceiling categories to drop (A-D or PLAI/PLUS/PLS/PLI); empty = none
   Schedule:
     Type: String
     Default: rate(15 minutes)
@@ -107,6 +115,8 @@ Resources:
           ALIN_MIN_RENT: !Ref AlinMinRent
           ALIN_MAX_RENT: !Ref AlinMaxRent
           ALIN_KIND: !Ref AlinKind
+          LOCANNONCES_HOUSEHOLD_SIZE: !Ref LocAnnoncesHouseholdSize
+          LOCANNONCES_EXCLUDED_CATEGORIES: !Ref LocAnnoncesExcludedCategories
           STATE_BUCKET: !Ref StateBucket
           STATE_KEY: seen-offers.json
       Policies:
@@ -119,7 +129,7 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: !Ref Schedule
-            Description: Periodic al-in.fr offer check
+            Description: Periodic offer check (al-in.fr + Loc'annonces)
             Enabled: true
       # Async invocations are retried twice by default. For a 15-minute poller
       # that only repeats the same failure; the next scheduled run is the retry.
